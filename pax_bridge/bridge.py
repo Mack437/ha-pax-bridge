@@ -118,7 +118,7 @@ class Queue:
     def answer(self, item_id, text):
         with self.lock:
             for item in self.items:
-                if item["id"] == item_id:
+                if item["id"] == item_id and item["status"] == "pending":
                     item["status"] = "answered"
                     item["reply"] = text
                     self.save()
