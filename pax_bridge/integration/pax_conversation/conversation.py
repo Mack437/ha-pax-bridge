@@ -56,9 +56,9 @@ class PaxConversationEntity(ConversationEntity):
         self._attr_unique_id = entry.entry_id
 
     @property
-    def supported_languages(self) -> list[str]:
+    def supported_languages(self) -> list[str] | str:
         """Return supported languages."""
-        return [MATCH_ALL]
+        return MATCH_ALL
 
     async def async_process(self, user_input: ConversationInput) -> ConversationResult:
         """Process a conversation input."""
