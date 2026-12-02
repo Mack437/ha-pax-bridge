@@ -277,7 +277,51 @@ def make_handler(queue, token, options):
     return Handler
 
 
+def install_integration():
+    """Copy the bundled Pax conversation integration into /config.
+
+    Runs at add-on startup when the config volume is mapped. Writes only
+    files whose content changed; a Home Assistant restart is needed the
+    first time so HA picks the integration up.
+    """
+    config_dir = os.environ.get("PAX_CONFIG_DIR", "/config")
+    src_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "integration")
+    if not os.path.isdir(src_root):
+        src_root = "/integration"
+    src = os.path.join(src_root, "pax_conversation")
+    if not os.path.isdir(src):
+        log("Bundled integration not found; skipping install.")
+        return
+    dest = os.path.join(config_dir, "custom_components", "pax_conversation")
+    try:
+        os.makedirs(dest, exist_ok=True)
+        changed = False
+        for name in sorted(os.listdir(src)):
+            src_path = os.path.join(src, name)
+            if not os.path.isfile(src_path):
+                continue
+            with open(src_path, "rb") as f:
+                data = f.read()
+            dest_path = os.path.join(dest, name)
+            try:
+                with open(dest_path, "rb") as f:
+                    if f.read() == data:
+                        continue
+            except Exception:
+                pass
+            with open(dest_path, "wb") as f:
+                f.write(data)
+            changed = True
+        if changed:
+            log("Installed Pax conversation integration into /config/custom_components (restart HA once to load it).")
+        else:
+            log("Pax conversation integration already up to date.")
+    except Exception as e:
+        log(f"Could not install conversation integration: {e}")
+
+
 def main():
+    install_integration()
     options = load_options()
     token = resolve_token(options)
     port = int(options.get("port") or 8791)

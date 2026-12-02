@@ -1,0 +1,1 @@
+{"codeowners":["@Mack437"],"config_flow":true,"documentation":"https://github.com/Mack437/ha-pax-bridge","domain":"pax_conversation","integration_type":"service","iot_class":"local_push","name":"Pax","requirements":[],"single_config_entry":true,"version":"1.0.0"}

@@ -4,6 +4,7 @@ FROM ${BUILD_FROM}
 RUN apk add --no-cache python3
 
 COPY bridge.py /bridge.py
+COPY integration /integration
 COPY run.sh /run.sh
 RUN chmod +x /run.sh
 
