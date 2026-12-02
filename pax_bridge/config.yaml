@@ -1,0 +1,22 @@
+name: Pax Bridge
+version: "1.0.0"
+slug: pax_bridge
+description: Relay Home Assistant Assist utterances to Pax and speak the replies
+url: https://github.com/Mack437/ha-pax-bridge
+arch:
+  - aarch64
+  - amd64
+init: false
+host_network: true
+homeassistant_api: true
+ingress: false
+options:
+  token: ""
+  port: 8791
+  tts_entity: "tts.piper"
+  media_player_entity: ""
+schema:
+  token: password?
+  port: port
+  tts_entity: str?
+  media_player_entity: str?
