@@ -1,5 +1,5 @@
 name: Pax Bridge
-version: "1.0.0"
+version: "1.0.1"
 slug: pax_bridge
 description: Relay Home Assistant Assist utterances to Pax and speak the replies
 url: https://github.com/Mack437/ha-pax-bridge
@@ -15,8 +15,10 @@ options:
   port: 8791
   tts_entity: "tts.piper"
   media_player_entity: ""
+  notify_entity: ""
 schema:
   token: password?
   port: port
   tts_entity: str?
   media_player_entity: str?
+  notify_entity: str?

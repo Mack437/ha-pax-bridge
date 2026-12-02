@@ -149,9 +149,19 @@ def ha_service(domain, service, data):
 
 
 def speak_reply(options, question, reply):
+    notify_entity = (options.get("notify_entity") or "").strip()
     tts_entity = (options.get("tts_entity") or "").strip()
     media_player = (options.get("media_player_entity") or "").strip()
-    if tts_entity and media_player:
+    if notify_entity:
+        # Alexa announce route: reliable on Echo devices where tts.speak
+        # playback fails ("music is not available as a music provider").
+        ok = ha_service(
+            "notify",
+            "send_message",
+            {"entity_id": notify_entity, "message": reply},
+        )
+        log(f"Notify announce {'ok' if ok else 'failed'}")
+    elif tts_entity and media_player:
         ok = ha_service(
             "tts",
             "speak",
@@ -272,6 +282,7 @@ def main():
     log(f"Pax Bridge listening on port {port}")
     log(f"TTS entity: {options.get('tts_entity') or '(none)'}")
     log(f"Media player: {options.get('media_player_entity') or '(none)'}")
+    log(f"Notify entity: {options.get('notify_entity') or '(none)'}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
