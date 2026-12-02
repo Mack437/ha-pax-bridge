@@ -217,6 +217,8 @@ def make_handler(queue, token, options):
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
+            if path.startswith("/paxbridge/"):
+                path = path[len("/paxbridge"):]
             params = dict(
                 p.split("=", 1) if "=" in p else (p, "")
                 for p in query.split("&")
@@ -245,6 +247,8 @@ def make_handler(queue, token, options):
 
         def do_POST(self):
             path = self.path.partition("?")[0]
+            if path.startswith("/paxbridge/"):
+                path = path[len("/paxbridge"):]
             if not self._authed():
                 return self._send(401, {"error": "unauthorized"})
             data = self._body_json()
