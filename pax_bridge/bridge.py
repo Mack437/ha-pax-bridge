@@ -5,9 +5,16 @@ Flow:
   HA automation -> POST /ask {text}          (queues the utterance, returns an ack)
   Pax watcher   -> GET  /queue?wait=25       (long-poll for pending utterances)
   Pax watcher   -> POST /reply {id, text}    (answer; spoken via HA TTS + notification)
+  Pax           -> POST /service {domain, service, data}
+                                             (call an allowlisted HA service)
+  Pax           -> GET  /state?entity_id=... (read one entity's state)
+  Pax           -> GET  /states?domain=...   (list entity states, optionally by domain)
 
 All endpoints except /health require the shared token
 (Authorization: Bearer <token> or X-Pax-Token: <token>).
+/service only accepts the domain/service pairs in ALLOWED_SERVICES;
+everything else (shell_command, homeassistant.restart, hassio, backup,
+recorder, ...) is rejected.
 """
 
 import json
@@ -16,6 +23,7 @@ import secrets
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -126,26 +134,116 @@ class Queue:
         return None
 
 
-def ha_service(domain, service, data):
-    """Call a Home Assistant service through the Supervisor core API proxy."""
+# Services Pax may call through POST /service. Anything not listed here is
+# rejected, so the bridge token can never reach shell_command,
+# homeassistant.restart/stop, hassio, backup, recorder, or similar.
+ALLOWED_SERVICES = {
+    "light": {"turn_on", "turn_off", "toggle"},
+    "switch": {"turn_on", "turn_off", "toggle"},
+    "button": {"press"},
+    "input_boolean": {"turn_on", "turn_off", "toggle"},
+    "input_number": {"set_value", "increment", "decrement"},
+    "input_select": {"select_option", "select_next", "select_previous"},
+    "input_text": {"set_value"},
+    "input_datetime": {"set_datetime"},
+    "scene": {"turn_on"},
+    "script": {"turn_on", "turn_off", "toggle"},
+    "automation": {"turn_on", "turn_off", "toggle", "trigger"},
+    "media_player": {
+        "turn_on", "turn_off", "toggle", "play_media", "media_play",
+        "media_pause", "media_stop", "media_next_track", "media_previous_track",
+        "volume_set", "volume_up", "volume_down", "volume_mute", "select_source",
+    },
+    "climate": {"set_temperature", "set_hvac_mode", "set_fan_mode", "turn_on", "turn_off"},
+    "cover": {"open_cover", "close_cover", "stop_cover", "set_cover_position", "toggle"},
+    "fan": {"turn_on", "turn_off", "toggle", "set_percentage", "set_preset_mode"},
+    "lock": {"lock", "unlock"},
+    "alarm_control_panel": {
+        "alarm_arm_away", "alarm_arm_home", "alarm_arm_night",
+        "alarm_arm_vacation", "alarm_disarm",
+    },
+    "vacuum": {"start", "stop", "pause", "return_to_base", "toggle", "turn_on", "turn_off"},
+    "timer": {"start", "pause", "cancel", "finish"},
+    "counter": {"increment", "decrement", "reset", "set_value"},
+    "notify": {"send_message"},
+    "persistent_notification": {"create", "dismiss"},
+    "tts": {"speak"},
+    "homeassistant": {"turn_on", "turn_off", "toggle"},
+}
+
+# Domains whose service calls must name entities of that same domain.
+ENTITY_DOMAINS = {
+    "light", "switch", "button", "input_boolean", "input_number",
+    "input_select", "input_text", "input_datetime", "scene", "script",
+    "automation", "media_player", "climate", "cover", "fan", "lock",
+    "alarm_control_panel", "vacuum", "timer", "counter",
+}
+
+
+def ha_request(method, path, data=None):
+    """Call the HA core API through the Supervisor proxy.
+
+    Returns (http_status, parsed_json_or_text). Status 0 means the
+    request never completed (no token, network error, ...).
+    """
     if not SUPERVISOR_TOKEN:
-        log("No SUPERVISOR_TOKEN; cannot call HA services.")
-        return False
+        log("No SUPERVISOR_TOKEN; cannot reach HA API.")
+        return 0, {"error": "no supervisor token"}
+    body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(
-        f"{HA_API_URL}/services/{domain}/{service}",
-        data=json.dumps(data).encode(),
+        f"{HA_API_URL}{path}",
+        data=body,
         headers={
             "Authorization": f"Bearer {SUPERVISOR_TOKEN}",
             "Content-Type": "application/json",
         },
-        method="POST",
+        method=method,
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return 200 <= resp.status < 300
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+            try:
+                return resp.status, json.loads(raw or b"{}")
+            except Exception:
+                return resp.status, raw.decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        raw = e.read() if hasattr(e, "read") else b""
+        try:
+            return e.code, json.loads(raw or b"{}")
+        except Exception:
+            return e.code, raw.decode(errors="replace")
     except Exception as e:
-        log(f"HA service call {domain}.{service} failed: {e}")
-        return False
+        log(f"HA API {method} {path} failed: {e}")
+        return 0, {"error": str(e)}
+
+
+def ha_service(domain, service, data):
+    """Call a Home Assistant service through the Supervisor core API proxy."""
+    status, _ = ha_request("POST", f"/services/{domain}/{service}", data)
+    return 200 <= status < 300
+
+
+def validate_service_call(domain, service, data):
+    """Return an error string, or None when the call is allowed."""
+    if domain not in ALLOWED_SERVICES:
+        return f"domain not allowed: {domain}"
+    if service not in ALLOWED_SERVICES[domain]:
+        return f"service not allowed: {domain}.{service}"
+    if not isinstance(data, dict):
+        return "data must be an object"
+    if domain in ENTITY_DOMAINS:
+        entity_id = data.get("entity_id")
+        if not entity_id:
+            return "entity_id required"
+        ids = entity_id if isinstance(entity_id, list) else [entity_id]
+        for eid in ids:
+            if not isinstance(eid, str) or not eid.startswith(domain + "."):
+                return f"entity_id domain mismatch: {eid}"
+    if domain == "homeassistant":
+        entity_id = data.get("entity_id")
+        if not entity_id:
+            return "entity_id required"
+    return None
 
 
 def speak_reply(options, question, reply):
@@ -243,6 +341,32 @@ def make_handler(queue, token, options):
                         "total": len(queue.items),
                     },
                 )
+            if path == "/state":
+                entity_id = params.get("entity_id", "")
+                if not entity_id or "." not in entity_id:
+                    return self._send(400, {"error": "entity_id required"})
+                status, result = ha_request("GET", f"/states/{entity_id}")
+                if status == 0:
+                    return self._send(502, {"error": "ha unreachable"})
+                return self._send(status, result if isinstance(result, dict) else {"result": result})
+            if path == "/states":
+                domain = params.get("domain", "")
+                status, result = ha_request("GET", "/states")
+                if status == 0 or not isinstance(result, list):
+                    return self._send(502, {"error": "ha unreachable"})
+                entities = []
+                for item in result:
+                    eid = item.get("entity_id", "")
+                    if domain and not eid.startswith(domain + "."):
+                        continue
+                    entities.append(
+                        {
+                            "entity_id": eid,
+                            "state": item.get("state"),
+                            "name": (item.get("attributes") or {}).get("friendly_name"),
+                        }
+                    )
+                return self._send(200, {"entities": entities})
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -272,6 +396,28 @@ def make_handler(queue, token, options):
                     target=speak_reply, args=(options, item["text"], text), daemon=True
                 ).start()
                 return self._send(200, {"ok": True})
+            if path == "/service":
+                domain = (data.get("domain") or "").strip()
+                service = (data.get("service") or "").strip()
+                svc_data = data.get("data") or {}
+                if not domain or not service:
+                    return self._send(400, {"error": "domain and service required"})
+                error = validate_service_call(domain, service, svc_data)
+                if error:
+                    log(f"Rejected service call {domain}.{service}: {error}")
+                    return self._send(403, {"error": error})
+                entity_id = svc_data.get("entity_id", "")
+                log(f"Service call {domain}.{service} -> {entity_id}")
+                status, result = ha_request(
+                    "POST", f"/services/{domain}/{service}", svc_data
+                )
+                if status == 0:
+                    return self._send(502, {"error": "ha unreachable"})
+                ok = 200 <= status < 300
+                return self._send(
+                    200 if ok else status,
+                    {"ok": ok, "status": status, "result": result},
+                )
             return self._send(404, {"error": "not found"})
 
     return Handler

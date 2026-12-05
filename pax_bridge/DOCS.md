@@ -20,3 +20,21 @@ Pax's watcher polls `/queue`, Pax composes an answer and posts it to
 notifications in Home Assistant.
 
 Expect about a minute per exchange.
+
+## Device control (v1.2.0)
+
+Pax can also act on devices directly, using the same bridge token:
+
+- `POST /service` with `{"domain": "light", "service": "turn_on",
+  "data": {"entity_id": "light.example"}}` calls an allowlisted Home
+  Assistant service (lights, switches, buttons, scenes, media players,
+  climate, covers, locks, alarm panels, and similar everyday domains).
+  Anything outside the allowlist — `shell_command`,
+  `homeassistant.restart`, `hassio`, `backup`, `recorder`, ... — is
+  rejected with 403. Entity-targeted calls must name entities of the
+  matching domain. Every call is written to the add-on log.
+- `GET /state?entity_id=light.example` returns one entity's state.
+- `GET /states?domain=light` lists entity ids, states, and names.
+
+All endpoints except `/health` require the bridge token
+(`Authorization: Bearer <token>` or `X-Pax-Token: <token>`).
